@@ -1,7 +1,10 @@
 // src/domain/entities/WorkLog.ts
 
 import { Duration } from '../value-objects/Duration';
-import { PayrollCalculationEngine } from '../services/PayrollCalculationEngine';
+import {
+  PayrollCalculationEngine,
+  PayrollCalculationResult,
+} from '../services/PayrollCalculationEngine';
 
 export enum WorkLogStatus {
   DRAFT = 'DRAFT',
@@ -42,6 +45,7 @@ export class WorkLog {
   private status: WorkLogStatus;
 
   private workedDuration?: Duration;
+  private calculationResult?: PayrollCalculationResult;
 
   constructor(props: WorkLogProps) {
     this.id = props.id;
@@ -111,6 +115,7 @@ export class WorkLog {
     endedAt: this.getEffectiveEndTime(),
   });
 
+  this.calculationResult = result;
   this.workedDuration = Duration.fromMinutes(
     result.workedMinutes,
   );
@@ -130,5 +135,24 @@ export class WorkLog {
 
   getWorkedDuration(): Duration | undefined {
     return this.workedDuration;
+  }
+
+  getCalculationResult(): PayrollCalculationResult | undefined {
+    return this.calculationResult;
+  }
+
+  toSnapshot(): WorkLogProps & { status: WorkLogStatus; workedMinutes?: number } {
+    return {
+      id: this.id,
+      employeeId: this.employeeId,
+      organizationId: this.organizationId,
+      shiftDate: this.shiftDate,
+      plannedStartTime: this.plannedStartTime,
+      plannedEndTime: this.plannedEndTime,
+      actualStartTime: this.actualStartTime,
+      actualEndTime: this.actualEndTime,
+      status: this.status,
+      workedMinutes: this.workedDuration?.toMinutes(),
+    };
   }
 }
