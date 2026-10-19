@@ -65,6 +65,7 @@ model User {
   @@index([organizationId])
 
   workLogs WorkLog[]
+  authSessions AuthSession[]
 }
 
 model ShiftTemplate {
@@ -91,6 +92,18 @@ model ShiftTemplate {
   workLogs              WorkLog[]
 
   @@index([organizationId])
+}
+
+model AuthSession {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash String   @unique
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+  @@index([expiresAt])
 }
 
 model WorkLog {
