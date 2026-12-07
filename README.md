@@ -57,20 +57,32 @@ Main focus:
 
 ## Planned Features
 
-- Authentication & authorization
-- Multi-user organization support
 - Shift templates
-- Work log tracking
-- Overtime calculations
-- Break deduction rules
+- Manager review and approval workflows
 - Night shift support
-- Approval workflows
-- Payroll summaries
+- Organization-level user management
+- Extended collective-agreement payroll rules
 - Reporting dashboard
 
 ## Project Status
 
-Project initialization and architecture phase.
+The current local MVP supports login for an existing user, creating a work log,
+and viewing that user's latest 100 work logs. Work time is calculated using the
+current base rounding, break, and overtime rules.
+
+## Run the Local MVP
+
+1. Install dependencies with `npm ci`.
+2. Copy `.env.example` to `.env` and set a private demo password of at least 12
+   characters. If `.env` already exists, preserve its `DATABASE_URL` when adding
+   the demo account variables.
+3. Start PostgreSQL with `docker compose up -d postgres`.
+4. Apply migrations with `npx prisma migrate deploy`.
+5. Create or update the demo account with `npm run db:seed-demo`.
+6. Start the app with `npm run dev`, then open `http://localhost:3000`.
+
+The demo account is configured only for local testing. Do not commit `.env` or
+use the demo seed as a production account-management flow.
 
 ## Author
 

@@ -3,7 +3,10 @@ import { NextRequest } from 'next/server';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { POST as login } from '../../../app/api/auth/login/route';
 import { POST as logout } from '../../../app/api/auth/logout/route';
-import { POST as createWorkLog } from '../../../app/api/work-logs/route';
+import {
+  GET as getWorkLogs,
+  POST as createWorkLog,
+} from '../../../app/api/work-logs/route';
 import { prisma } from '../../../lib/prisma';
 import { SESSION_COOKIE_NAME } from '../../../lib/auth';
 
@@ -110,6 +113,19 @@ describeWithDatabase('authenticated WorkLog API integration', () => {
           unpaidBreakMinutes: 30,
         },
       });
+
+      const listResponse = await getWorkLogs(
+        new NextRequest('http://localhost/api/work-logs', {
+          headers: { cookie: `${SESSION_COOKIE_NAME}=${token}` },
+        }),
+      );
+      expect(listResponse.status).toBe(200);
+      const listed = await listResponse.json();
+      expect(listed.workLogs).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ id: output.id, workedMinutes: 495 }),
+        ]),
+      );
 
       const logoutResponse = await logout(
         new NextRequest('http://localhost/api/auth/logout', {
