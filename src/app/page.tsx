@@ -1,6 +1,9 @@
 'use client';
 
-import { FormEvent, useEffect, useState } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
+import type { FormEvent } from 'react';
+import { getMessages, isLocale, localeNames, locales } from './translations';
+import type { Locale, Messages } from './translations';
 
 interface WorkLogRow {
   id: string;
@@ -14,6 +17,41 @@ interface WorkLogRow {
 }
 
 type ScreenState = 'checking' | 'anonymous' | 'authenticated';
+type Feedback = { key: keyof Messages; duration?: string };
+
+const localeTags: Record<Locale, string> = {
+  fi: 'fi-FI',
+  sv: 'sv-SE',
+  en: 'en-GB',
+  ru: 'ru-RU',
+};
+
+const statusMessageKeys: Record<WorkLogRow['status'], keyof Messages> = {
+  DRAFT: 'statusDraft',
+  SUBMITTED: 'statusSubmitted',
+  APPROVED: 'statusApproved',
+  REJECTED: 'statusRejected',
+};
+
+const localeChangeEvent = 'shifttrack-locale-change';
+
+function subscribeToLocale(listener: () => void) {
+  window.addEventListener('storage', listener);
+  window.addEventListener(localeChangeEvent, listener);
+  return () => {
+    window.removeEventListener('storage', listener);
+    window.removeEventListener(localeChangeEvent, listener);
+  };
+}
+
+function getStoredLocale(): Locale {
+  try {
+    const storedLocale = window.localStorage.getItem('shifttrack-locale');
+    return isLocale(storedLocale) ? storedLocale : 'fi';
+  } catch {
+    return 'fi';
+  }
+}
 
 function localDateValue() {
   const date = new Date();
@@ -27,8 +65,8 @@ function toUtcIso(date: string, time: string) {
   return new Date(`${date}T${time}`).toISOString();
 }
 
-function formatShiftDate(value: string) {
-  return new Intl.DateTimeFormat('ru-RU', {
+function formatShiftDate(value: string, locale: Locale) {
+  return new Intl.DateTimeFormat(localeTags[locale], {
     day: 'numeric',
     month: 'long',
     year: 'numeric',
@@ -36,28 +74,28 @@ function formatShiftDate(value: string) {
   }).format(new Date(value));
 }
 
-function formatTime(value: string) {
-  return new Intl.DateTimeFormat('ru-RU', {
+function formatTime(value: string, locale: Locale) {
+  return new Intl.DateTimeFormat(localeTags[locale], {
     hour: '2-digit',
     minute: '2-digit',
   }).format(new Date(value));
 }
 
-function formatDuration(minutes: number | null) {
-  if (minutes === null) return 'Расчёт недоступен';
+function formatDuration(minutes: number | null, messages: Messages) {
+  if (minutes === null) return messages.durationUnavailable;
   const hours = Math.floor(minutes / 60);
   const remainder = minutes % 60;
-  return remainder ? `${hours} ч ${remainder} мин` : `${hours} ч`;
+  const parts = [`${hours} ${messages.hoursShort}`];
+  if (remainder) parts.push(`${remainder} ${messages.minutesShort}`);
+  return parts.join(' ');
 }
 
-const statusLabels: Record<WorkLogRow['status'], string> = {
-  DRAFT: 'Черновик',
-  SUBMITTED: 'Отправлена',
-  APPROVED: 'Подтверждена',
-  REJECTED: 'Отклонена',
-};
-
 export default function Home() {
+  const locale = useSyncExternalStore<Locale>(
+    subscribeToLocale,
+    getStoredLocale,
+    (): Locale => 'fi',
+  );
   const [screen, setScreen] = useState<ScreenState>('checking');
   const [workLogs, setWorkLogs] = useState<WorkLogRow[]>([]);
   const [email, setEmail] = useState('');
@@ -67,9 +105,14 @@ export default function Home() {
   const [plannedEnd, setPlannedEnd] = useState('15:30');
   const [actualStart, setActualStart] = useState('');
   const [actualEnd, setActualEnd] = useState('');
-  const [error, setError] = useState('');
-  const [notice, setNotice] = useState('');
+  const [error, setError] = useState<keyof Messages | null>(null);
+  const [notice, setNotice] = useState<Feedback | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const messages = getMessages(locale);
+
+  useEffect(() => {
+    document.documentElement.lang = locale;
+  }, [locale]);
 
   async function loadWorkLogs() {
     const response = await fetch('/api/work-logs', { cache: 'no-store' });
@@ -78,7 +121,7 @@ export default function Home() {
       setWorkLogs([]);
       return;
     }
-    if (!response.ok) throw new Error('Не удалось загрузить список смен.');
+    if (!response.ok) throw new Error('workLogsLoadFailed');
 
     const data: { workLogs: WorkLogRow[] } = await response.json();
     setWorkLogs(data.workLogs);
@@ -95,7 +138,7 @@ export default function Home() {
           setScreen('anonymous');
           return;
         }
-        if (!response.ok) throw new Error('Не удалось подключиться к серверу.');
+        if (!response.ok) throw new Error('serverUnavailable');
         const data: { workLogs: WorkLogRow[] } = await response.json();
         if (active) {
           setWorkLogs(data.workLogs);
@@ -104,9 +147,7 @@ export default function Home() {
       })
       .catch(() => {
         if (active) {
-          setError(
-            'Не удалось связаться с сервером. Проверьте, что приложение запущено.',
-          );
+          setError('serverUnavailable');
           setScreen('anonymous');
         }
       });
@@ -118,8 +159,8 @@ export default function Home() {
 
   async function handleLogin(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setError('');
-    setNotice('');
+    setError(null);
+    setNotice(null);
     setSubmitting(true);
 
     try {
@@ -129,15 +170,25 @@ export default function Home() {
         body: JSON.stringify({ email, password }),
       });
       if (!response.ok) {
-        const data = await response.json();
-        throw new Error(data.error ?? 'Не удалось войти.');
+        setError(
+          response.status === 400
+            ? 'invalidLoginInput'
+            : response.status === 401
+              ? 'invalidCredentials'
+              : 'loginFailed',
+        );
+        return;
       }
 
       setPassword('');
       await loadWorkLogs();
-      setNotice('Вы вошли в систему.');
+      setNotice({ key: 'loggedIn' });
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Не удалось войти.');
+      setError(
+        cause instanceof Error && cause.message === 'workLogsLoadFailed'
+          ? 'workLogsLoadFailed'
+          : 'loginFailed',
+      );
     } finally {
       setSubmitting(false);
     }
@@ -145,13 +196,15 @@ export default function Home() {
 
   async function handleCreateWorkLog(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setError('');
-    setNotice('');
+    setError(null);
+    setNotice(null);
 
     if (Boolean(actualStart) !== Boolean(actualEnd)) {
-      setError(
-        'Укажите оба фактических времени или оставьте оба поля пустыми.',
-      );
+      setError('actualTimesRequired');
+      return;
+    }
+    if (plannedEnd <= plannedStart || (actualEnd && actualEnd <= actualStart)) {
+      setError('endAfterStart');
       return;
     }
 
@@ -174,19 +227,26 @@ export default function Home() {
       });
 
       const data = await response.json();
-      if (!response.ok)
-        throw new Error(data.error ?? 'Не удалось сохранить смену.');
+      if (!response.ok) {
+        setError(
+          response.status === 400
+            ? 'invalidShiftData'
+            : response.status === 422
+              ? 'endAfterStart'
+              : 'saveFailed',
+        );
+        return;
+      }
 
       await loadWorkLogs();
       setActualStart('');
       setActualEnd('');
-      setNotice(
-        `Смена сохранена. Расчётное время: ${formatDuration(data.workedMinutes)}.`,
-      );
-    } catch (cause) {
-      setError(
-        cause instanceof Error ? cause.message : 'Не удалось сохранить смену.',
-      );
+      setNotice({
+        key: 'shiftSaved',
+        duration: formatDuration(data.workedMinutes, messages),
+      });
+    } catch {
+      setError('saveFailed');
     } finally {
       setSubmitting(false);
     }
@@ -194,12 +254,16 @@ export default function Home() {
 
   async function handleLogout() {
     setSubmitting(true);
-    setError('');
+    setError(null);
+    setNotice(null);
     try {
-      await fetch('/api/auth/logout', { method: 'POST' });
+      const response = await fetch('/api/auth/logout', { method: 'POST' });
+      if (!response.ok) throw new Error('logoutFailed');
       setWorkLogs([]);
       setScreen('anonymous');
-      setNotice('Вы вышли из системы.');
+      setNotice({ key: 'loggedOut' });
+    } catch {
+      setError('logoutFailed');
     } finally {
       setSubmitting(false);
     }
@@ -208,10 +272,16 @@ export default function Home() {
   if (screen === 'checking') {
     return (
       <main className="flex min-h-screen items-center justify-center bg-slate-50 px-6 text-sm text-slate-500">
-        Проверяем сессию…
+        {messages.checkingSession}
       </main>
     );
   }
+
+  const feedbackText = error
+    ? messages[error]
+    : notice
+      ? messages[notice.key].replace('{duration}', notice.duration ?? '')
+      : '';
 
   return (
     <main className="min-h-screen bg-slate-50 text-slate-900">
@@ -222,24 +292,51 @@ export default function Home() {
               ShiftTrack Pro
             </p>
             <h1 className="mt-1 text-xl font-semibold tracking-tight sm:text-2xl">
-              Учёт рабочего времени
+              {messages.appHeading}
             </h1>
           </div>
-          {screen === 'authenticated' && (
-            <button
-              className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 transition hover:bg-slate-50 disabled:opacity-50"
-              disabled={submitting}
-              onClick={handleLogout}
-              type="button"
+          <div className="flex items-center gap-3">
+            <label className="sr-only" htmlFor="locale">
+              {messages.language}
+            </label>
+            <select
+              className="rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-sm text-slate-700 outline-none focus:border-teal-600 focus:ring-2 focus:ring-teal-100"
+              id="locale"
+              onChange={(event) => {
+                if (isLocale(event.target.value)) {
+                  window.localStorage.setItem(
+                    'shifttrack-locale',
+                    event.target.value,
+                  );
+                  window.dispatchEvent(new Event(localeChangeEvent));
+                }
+                setError(null);
+                setNotice(null);
+              }}
+              value={locale}
             >
-              Выйти
-            </button>
-          )}
+              {locales.map((option) => (
+                <option key={option} value={option}>
+                  {localeNames[option]}
+                </option>
+              ))}
+            </select>
+            {screen === 'authenticated' && (
+              <button
+                className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 transition hover:bg-slate-50 disabled:opacity-50"
+                disabled={submitting}
+                onClick={handleLogout}
+                type="button"
+              >
+                {messages.logout}
+              </button>
+            )}
+          </div>
         </div>
       </header>
 
       <div className="mx-auto max-w-6xl px-5 py-8 sm:px-8 sm:py-12">
-        {(error || notice) && (
+        {feedbackText && (
           <div
             aria-live="polite"
             className={`mb-6 rounded-xl border px-4 py-3 text-sm ${
@@ -248,25 +345,24 @@ export default function Home() {
                 : 'border-teal-200 bg-teal-50 text-teal-800'
             }`}
           >
-            {error || notice}
+            {feedbackText}
           </div>
         )}
 
         {screen === 'anonymous' ? (
           <section className="mx-auto max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8">
             <p className="text-sm font-medium text-teal-700">
-              Добро пожаловать
+              {messages.welcome}
             </p>
             <h2 className="mt-2 text-2xl font-semibold tracking-tight">
-              Войдите в аккаунт
+              {messages.loginTitle}
             </h2>
             <p className="mt-2 text-sm leading-6 text-slate-500">
-              Используйте учётную запись, созданную для локального тестирования
-              проекта.
+              {messages.loginDescription}
             </p>
             <form className="mt-7 space-y-5" onSubmit={handleLogin}>
               <label className="block text-sm font-medium text-slate-700">
-                Email
+                {messages.email}
                 <input
                   autoComplete="email"
                   className="mt-2 w-full rounded-lg border border-slate-300 px-3 py-2.5 transition outline-none placeholder:text-slate-400 focus:border-teal-600 focus:ring-2 focus:ring-teal-100"
@@ -277,7 +373,7 @@ export default function Home() {
                 />
               </label>
               <label className="block text-sm font-medium text-slate-700">
-                Пароль
+                {messages.password}
                 <input
                   autoComplete="current-password"
                   className="mt-2 w-full rounded-lg border border-slate-300 px-3 py-2.5 transition outline-none placeholder:text-slate-400 focus:border-teal-600 focus:ring-2 focus:ring-teal-100"
@@ -292,7 +388,7 @@ export default function Home() {
                 disabled={submitting}
                 type="submit"
               >
-                {submitting ? 'Входим…' : 'Войти'}
+                {submitting ? messages.loggingIn : messages.login}
               </button>
             </form>
           </section>
@@ -301,20 +397,19 @@ export default function Home() {
             <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8">
               <div>
                 <p className="text-sm font-medium text-teal-700">
-                  Новая запись
+                  {messages.newEntry}
                 </p>
                 <h2 className="mt-2 text-2xl font-semibold tracking-tight">
-                  Добавить смену
+                  {messages.addShift}
                 </h2>
                 <p className="mt-2 text-sm leading-6 text-slate-500">
-                  После сохранения система рассчитает рабочее время и
-                  сверхурочные.
+                  {messages.calculationDescription}
                 </p>
               </div>
 
               <form className="mt-7 space-y-5" onSubmit={handleCreateWorkLog}>
                 <label className="block text-sm font-medium text-slate-700">
-                  Дата смены
+                  {messages.shiftDate}
                   <input
                     className="mt-2 w-full rounded-lg border border-slate-300 px-3 py-2.5 outline-none focus:border-teal-600 focus:ring-2 focus:ring-teal-100"
                     onChange={(event) => setShiftDate(event.target.value)}
@@ -326,11 +421,11 @@ export default function Home() {
 
                 <fieldset>
                   <legend className="text-sm font-medium text-slate-700">
-                    Плановое время
+                    {messages.plannedTime}
                   </legend>
                   <div className="mt-2 grid grid-cols-2 gap-3">
                     <label className="text-xs text-slate-500">
-                      Начало
+                      {messages.start}
                       <input
                         className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm text-slate-900 outline-none focus:border-teal-600 focus:ring-2 focus:ring-teal-100"
                         onChange={(event) =>
@@ -342,7 +437,7 @@ export default function Home() {
                       />
                     </label>
                     <label className="text-xs text-slate-500">
-                      Окончание
+                      {messages.end}
                       <input
                         className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm text-slate-900 outline-none focus:border-teal-600 focus:ring-2 focus:ring-teal-100"
                         onChange={(event) => setPlannedEnd(event.target.value)}
@@ -356,14 +451,14 @@ export default function Home() {
 
                 <fieldset>
                   <legend className="text-sm font-medium text-slate-700">
-                    Фактическое время
+                    {messages.actualTime}
                   </legend>
                   <p className="mt-1 text-xs text-slate-500">
-                    Необязательно. Заполните оба поля или оставьте пустыми.
+                    {messages.actualOptional}
                   </p>
                   <div className="mt-2 grid grid-cols-2 gap-3">
                     <label className="text-xs text-slate-500">
-                      Начало
+                      {messages.start}
                       <input
                         className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm text-slate-900 outline-none focus:border-teal-600 focus:ring-2 focus:ring-teal-100"
                         onChange={(event) => setActualStart(event.target.value)}
@@ -372,7 +467,7 @@ export default function Home() {
                       />
                     </label>
                     <label className="text-xs text-slate-500">
-                      Окончание
+                      {messages.end}
                       <input
                         className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm text-slate-900 outline-none focus:border-teal-600 focus:ring-2 focus:ring-teal-100"
                         onChange={(event) => setActualEnd(event.target.value)}
@@ -383,12 +478,15 @@ export default function Home() {
                   </div>
                 </fieldset>
 
+                <p className="text-xs leading-5 text-slate-400">
+                  {messages.overnightNotSupported}
+                </p>
                 <button
                   className="w-full rounded-lg bg-teal-700 px-4 py-3 text-sm font-semibold text-white transition hover:bg-teal-800 disabled:cursor-not-allowed disabled:opacity-60"
                   disabled={submitting}
                   type="submit"
                 >
-                  {submitting ? 'Сохраняем…' : 'Сохранить смену'}
+                  {submitting ? messages.saving : messages.saveShift}
                 </button>
               </form>
             </section>
@@ -396,9 +494,11 @@ export default function Home() {
             <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8">
               <div className="flex items-end justify-between gap-4">
                 <div>
-                  <p className="text-sm font-medium text-teal-700">История</p>
+                  <p className="text-sm font-medium text-teal-700">
+                    {messages.history}
+                  </p>
                   <h2 className="mt-2 text-2xl font-semibold tracking-tight">
-                    Ваши смены
+                    {messages.yourShifts}
                   </h2>
                 </div>
                 <span className="rounded-full bg-slate-100 px-3 py-1 text-sm font-medium text-slate-600">
@@ -408,9 +508,11 @@ export default function Home() {
 
               {workLogs.length === 0 ? (
                 <div className="mt-8 rounded-xl border border-dashed border-slate-300 px-5 py-10 text-center">
-                  <p className="font-medium text-slate-700">Записей пока нет</p>
+                  <p className="font-medium text-slate-700">
+                    {messages.noRecords}
+                  </p>
                   <p className="mt-1 text-sm text-slate-500">
-                    Создайте первую смену с помощью формы.
+                    {messages.createFirst}
                   </p>
                 </div>
               ) : (
@@ -423,27 +525,31 @@ export default function Home() {
                       <div className="flex flex-wrap items-start justify-between gap-3">
                         <div>
                           <p className="font-semibold text-slate-900">
-                            {formatShiftDate(workLog.workDate)}
+                            {formatShiftDate(workLog.workDate, locale)}
                           </p>
                           <p className="mt-1 text-sm text-slate-500">
                             {formatTime(
                               workLog.actualStartTime ??
                                 workLog.plannedStartTime,
+                              locale,
                             )}
                             {' – '}
                             {formatTime(
                               workLog.actualEndTime ?? workLog.plannedEndTime,
+                              locale,
                             )}
                           </p>
                         </div>
                         <span className="rounded-full bg-teal-50 px-2.5 py-1 text-xs font-medium text-teal-800">
-                          {statusLabels[workLog.status]}
+                          {messages[statusMessageKeys[workLog.status]]}
                         </span>
                       </div>
                       <div className="mt-4 flex items-center justify-between border-t border-slate-100 pt-3 text-sm">
-                        <span className="text-slate-500">Отработано</span>
+                        <span className="text-slate-500">
+                          {messages.worked}
+                        </span>
                         <span className="font-semibold text-slate-900">
-                          {formatDuration(workLog.workedMinutes)}
+                          {formatDuration(workLog.workedMinutes, messages)}
                         </span>
                       </div>
                     </li>
@@ -451,8 +557,7 @@ export default function Home() {
                 </ul>
               )}
               <p className="mt-5 text-xs leading-5 text-slate-400">
-                Показаны последние 100 смен. Расчёт следует базовым правилам
-                проекта и пока не учитывает все отраслевые соглашения.
+                {messages.last100}
               </p>
             </section>
           </div>

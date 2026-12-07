@@ -68,7 +68,9 @@ Main focus:
 
 The current local MVP supports login for an existing user, creating a work log,
 and viewing that user's latest 100 work logs. Work time is calculated using the
-current base rounding, break, and overtime rules.
+current base rounding, break, and overtime rules. The interface defaults to
+Finnish and offers Swedish, English, and Russian; each user's selection is saved
+in the browser.
 
 ## Run the Local MVP
 

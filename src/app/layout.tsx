@@ -15,7 +15,7 @@ const geistMono = Geist_Mono({
 
 export const metadata: Metadata = {
   title: 'ShiftTrack Pro',
-  description: 'Учёт рабочего времени и расчёт сверхурочных',
+  description: 'Työajan ja ylityön seuranta',
 };
 
 export default function RootLayout({
@@ -25,7 +25,7 @@ export default function RootLayout({
 }>) {
   return (
     <html
-      lang="ru"
+      lang="fi"
       className={`${geistSans.variable} ${geistMono.variable} h-full`}
     >
       <body className="min-h-full antialiased">{children}</body>
